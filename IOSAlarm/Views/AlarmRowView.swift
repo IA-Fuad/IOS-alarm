@@ -15,10 +15,10 @@ struct AlarmRowView: View {
                 Text(subtitle)
                     .font(.subheadline)
                 if skippedCount > 0, let resume = alarm.resumeDate {
-                    Label {
-                        Text(skipText(resume: resume))
-                    } icon: {
+                    // Not a Label: inside a List it reserves a wide icon column and indents the separators.
+                    HStack(spacing: 4) {
                         Image(systemName: "forward.end.fill")
+                        Text(skipText(resume: resume))
                     }
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.orange)
