@@ -15,7 +15,7 @@ struct RepeatPickerView: View {
                 } label: {
                     HStack {
                         Text("Every \(day.fullName())")
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Color.primary)
                         Spacer()
                         if selection.contains(day) {
                             Image(systemName: "checkmark")
@@ -68,7 +68,7 @@ struct SoundPickerView: View {
                                 .foregroundStyle(.tint)
                                 .opacity(selection == sound.id ? 1 : 0)
                             Text(sound.name)
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(Color.primary)
                         }
                     }
                 }

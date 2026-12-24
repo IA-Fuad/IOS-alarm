@@ -94,6 +94,7 @@ struct AlarmListView: View {
                 } label: {
                     Label("Delete", systemImage: "trash")
                 }
+                .tint(.red)
                 if skipped.isEmpty {
                     Button {
                         store.skip(1, for: alarm.id)
@@ -134,6 +135,7 @@ struct AlarmListView: View {
                 } label: {
                     Label("Delete", systemImage: "trash")
                 }
+                .tint(.red)
             }
     }
 }
