@@ -20,6 +20,27 @@ struct Alarm: Identifiable, Codable, Equatable, Hashable {
     /// turn it off once that moment has passed.
     var armedFireDate: Date?
 
+    /// Set while the alarm is snoozed: when it rings again.
+    var snoozedUntil: Date?
+
+    /// Backup ring setting. Optional so alarms saved before it existed still load; `nil` means off.
+    var backupRing: Bool?
+    /// Scheduled times up to this moment need no backup ring of their own: the user confirmed
+    /// being awake, or the backup was moved to `backupDate`.
+    var backupHandledThrough: Date?
+    /// A one-off backup ring for an alarm that has already rung (after a snooze or a one-time alarm).
+    var backupDate: Date?
+
+    /// How long after the alarm its backup rings.
+    static let backupDelay: TimeInterval = 5 * 60
+    static let snoozeInterval: TimeInterval = 9 * 60
+
+    /// Ring again a few minutes later unless the user confirms being awake in the app.
+    var backupRingEnabled: Bool {
+        get { backupRing ?? false }
+        set { backupRing = newValue }
+    }
+
     var displayLabel: String { label.trimmingCharacters(in: .whitespaces).isEmpty ? "Alarm" : label }
     var isRepeating: Bool { !repeatDays.isEmpty }
     var sound: AlarmSound { .with(id: soundID) }

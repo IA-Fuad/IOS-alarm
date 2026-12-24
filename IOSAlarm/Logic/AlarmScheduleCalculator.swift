@@ -74,9 +74,27 @@ struct AlarmScheduleCalculator {
         }
         return occurrences(of: alarm, after: now, limit: 1).first
     }
+
+    /// Whether the scheduled time `date` should be followed by its regular backup ring.
+    func needsBackup(_ alarm: Alarm, at date: Date) -> Bool {
+        if let handled = alarm.backupHandledThrough, date <= handled { return false }
+        if let resume = alarm.resumeDate, date < resume { return false }
+        return true
+    }
+
+    /// The backup ring that is coming up for an alarm that has already rung, if any.
+    func pendingBackup(of alarm: Alarm, now: Date) -> Date? {
+        guard alarm.backupRingEnabled else { return nil }
+        if let date = alarm.backupDate, date > now { return date }
+        guard alarm.isEnabled, alarm.isRepeating,
+              let rang = occurrences(of: alarm, after: now.addingTimeInterval(-Alarm.backupDelay), limit: 1).first,
+              rang <= now, needsBackup(alarm, at: rang)
+        else { return nil }
+        return rang.addingTimeInterval(Alarm.backupDelay)
+    }
 }
 
-/// One local notification the app wants pending.
+/// One ring the app wants scheduled, as a system alarm or a local notification.
 struct PlannedNotification: Equatable {
     enum Trigger: Equatable {
         /// Repeats every week on this day, forever.
@@ -85,10 +103,15 @@ struct PlannedNotification: Equatable {
         case once(Date)
     }
 
+    enum Kind: String {
+        case alarm, snooze, backup
+    }
+
     var identifier: String
     var alarmID: UUID
     var trigger: Trigger
     var firstFireDate: Date
+    var kind = Kind.alarm
 }
 
 /// Turns alarms into pending notifications.
@@ -106,7 +129,7 @@ struct NotificationPlanner {
     var maxRequests = 60
 
     func plan(for alarms: [Alarm], now: Date) -> [PlannedNotification] {
-        var plans: [PlannedNotification] = []
+        var plans = alarms.flatMap { extraRings(for: $0, now: now) }
         for alarm in alarms where alarm.isEnabled {
             let base = alarm.id.uuidString
             guard alarm.isRepeating else {
@@ -139,5 +162,50 @@ struct NotificationPlanner {
             }
         }
         return Array(plans.sorted { $0.firstFireDate < $1.firstFireDate }.prefix(maxRequests))
+    }
+
+    /// Snoozes and backup rings. Backups are scheduled ahead of time, together with the alarm, so
+    /// they ring however the alarm was stopped and even if the app never runs.
+    private func extraRings(for alarm: Alarm, now: Date) -> [PlannedNotification] {
+        func once(_ date: Date, _ kind: PlannedNotification.Kind) -> PlannedNotification {
+            .init(identifier: "\(alarm.id.uuidString)-\(kind.rawValue)\(Int(date.timeIntervalSince1970))",
+                  alarmID: alarm.id, trigger: .once(date), firstFireDate: date, kind: kind)
+        }
+
+        var plans: [PlannedNotification] = []
+        if let date = alarm.snoozedUntil, date > now { plans.append(once(date, .snooze)) }
+        guard alarm.backupRingEnabled else { return plans }
+        if let date = alarm.backupDate, date > now { plans.append(once(date, .backup)) }
+        guard alarm.isEnabled else { return plans }
+
+        let delay = Alarm.backupDelay
+        guard alarm.isRepeating else {
+            if let date = calculator.nextFireDate(of: alarm, after: now) {
+                plans.append(once(date.addingTimeInterval(delay), .backup))
+            }
+            return plans
+        }
+
+        let minutes = alarm.hour * 60 + alarm.minute + Int(delay / 60)
+        for day in alarm.repeatDays.sorted() {
+            // Look back by the delay: an alarm that just rang still has its backup to come.
+            guard let next = calculator.occurrences(hour: alarm.hour, minute: alarm.minute, weekdays: [day],
+                                                    after: now.addingTimeInterval(-delay), limit: 1).first
+            else { continue }
+            if calculator.needsBackup(alarm, at: next) {
+                // A backup shortly after midnight belongs to the following weekday.
+                let ringDay = minutes < 24 * 60 ? day : Weekday(rawValue: day.rawValue % 7 + 1)!
+                plans.append(.init(identifier: "\(alarm.id.uuidString)-backup-w\(ringDay.rawValue)", alarmID: alarm.id,
+                                   trigger: .weekly(ringDay, hour: minutes / 60 % 24, minute: minutes % 60),
+                                   firstFireDate: next.addingTimeInterval(delay), kind: .backup))
+            } else {
+                let start = max(alarm.backupHandledThrough ?? .distantPast,
+                                alarm.resumeDate?.addingTimeInterval(-1) ?? .distantPast)
+                plans += calculator.occurrences(hour: alarm.hour, minute: alarm.minute, weekdays: [day],
+                                                after: start, limit: datedWeeksForSkippedDay)
+                    .map { once($0.addingTimeInterval(delay), .backup) }
+            }
+        }
+        return plans
     }
 }

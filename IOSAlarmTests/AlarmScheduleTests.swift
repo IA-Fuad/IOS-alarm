@@ -91,6 +91,64 @@ final class AlarmScheduleTests: XCTestCase {
         XCTAssertTrue(NotificationPlanner(calculator: calculator).plan(for: [off], now: date(30)).isEmpty)
     }
 
+    // MARK: Backup ring
+
+    private func backups(_ alarm: Alarm, now: Date) -> [PlannedNotification] {
+        NotificationPlanner(calculator: calculator).plan(for: [alarm], now: now).filter { $0.kind == .backup }
+    }
+
+    func testBackupIsOffByDefaultAndOldAlarmsStillLoad() throws {
+        XCTAssertTrue(backups(alarm(days: Weekday.weekdays), now: date(30)).isEmpty)
+        let old = """
+        [{"id":"F19F3F28-0277-4DDE-AEA6-874D5BAEF2F5","hour":7,"minute":0,"label":"","repeatDays":[2],
+          "soundID":"chime","snoozeEnabled":true,"isEnabled":true}]
+        """
+        let decoded = try JSONDecoder().decode([Alarm].self, from: Data(old.utf8))
+        XCTAssertEqual(decoded.first?.backupRingEnabled, false)
+    }
+
+    func testBackupStaysScheduledUntilConfirmed() {
+        var daily = alarm(days: Set(Weekday.allCases))
+        daily.backupRingEnabled = true
+        let now = date(30, 7, 2) // Monday, two minutes after ringing
+        XCTAssertEqual(calculator.pendingBackup(of: daily, now: now), date(30, 7, 5))
+        XCTAssertEqual(backups(daily, now: now).first?.trigger, .weekly(.monday, hour: 7, minute: 5))
+        XCTAssertEqual(backups(daily, now: now).first?.firstFireDate, date(30, 7, 5))
+        XCTAssertNil(calculator.pendingBackup(of: daily, now: date(30, 7, 5)))
+
+        daily.backupHandledThrough = now
+        XCTAssertNil(calculator.pendingBackup(of: daily, now: now))
+        let confirmed = backups(daily, now: now)
+        XCTAssertEqual(confirmed.first?.firstFireDate, date(1, 7, 5, month: 12)) // Tuesday still has its backup
+        XCTAssertTrue(confirmed.contains { $0.trigger == .once(date(7, 7, 5, month: 12)) }) // and next Monday
+    }
+
+    func testBackupFollowsSkip() {
+        var daily = alarm(days: Set(Weekday.allCases), resume: date(2, 7, month: 12)) // Tuesday skipped
+        daily.backupRingEnabled = true
+        let dates = backups(daily, now: date(30, 8)).map(\.firstFireDate)
+        XCTAssertFalse(dates.contains(date(1, 7, 5, month: 12)))
+        XCTAssertEqual(dates.first, date(2, 7, 5, month: 12))
+        XCTAssertNil(calculator.pendingBackup(of: daily, now: date(1, 7, 2, month: 12)))
+    }
+
+    func testBackupAfterMidnightMovesToNextWeekday() {
+        var late = Alarm(hour: 23, minute: 58, repeatDays: [.saturday])
+        late.backupRingEnabled = true
+        XCTAssertEqual(backups(late, now: date(30)).map(\.trigger), [.weekly(.sunday, hour: 0, minute: 3)])
+    }
+
+    func testSnoozeAndMovedBackupArePlannedEvenWhenOneTimeAlarmIsOff() {
+        var oneTime = Alarm(hour: 7, minute: 0)
+        oneTime.isEnabled = false
+        oneTime.backupRingEnabled = true
+        oneTime.snoozedUntil = date(30, 7, 9)
+        oneTime.backupDate = date(30, 7, 14)
+        let plan = NotificationPlanner(calculator: calculator).plan(for: [oneTime], now: date(30, 7, 1))
+        XCTAssertEqual(plan.map(\.kind), [.snooze, .backup])
+        XCTAssertEqual(plan.map(\.firstFireDate), [date(30, 7, 9), date(30, 7, 14)])
+    }
+
     func testRepeatSummaries() {
         XCTAssertEqual(Set<Weekday>().summary(calendar: calendar), "Never")
         XCTAssertEqual(Set(Weekday.allCases).summary(calendar: calendar), "Every day")
