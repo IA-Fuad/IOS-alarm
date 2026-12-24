@@ -89,6 +89,7 @@ struct AlarmEditView: View {
             }
         }
         .tint(.orange)
+        .ringingCover()
     }
 
     private var skipValue: String {

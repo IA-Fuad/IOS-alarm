@@ -71,12 +71,8 @@ struct AlarmListView: View {
             SkipAlarmSheet(alarm: alarm, initialCount: max(1, store.skippedOccurrences(of: alarm).count))
                 .presentationDetents([.medium, .large])
         }
-        .fullScreenCover(item: Binding(get: { store.ringingAlarm },
-                                       set: { if $0 == nil { store.stopRinging() } })) { alarm in
-            RingingView(alarm: alarm,
-                        onSnooze: { store.snoozeRinging() },
-                        onStop: { store.stopRinging() })
-        }
+        // While a sheet is open it shows the ringing screen itself; a covered view can't present.
+        .ringingCover(isActive: editorTarget == nil && skipTarget == nil)
     }
 
     @ViewBuilder

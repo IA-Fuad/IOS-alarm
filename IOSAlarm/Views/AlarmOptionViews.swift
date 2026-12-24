@@ -139,6 +139,7 @@ struct SkipAlarmSheet: View {
             }
         }
         .tint(.orange)
+        .ringingCover()
     }
 }
 
@@ -183,5 +184,27 @@ struct RingingView: View {
             .foregroundStyle(.white)
             .padding(32)
         }
+    }
+}
+
+/// Shows the ringing screen over this view. Every sheet needs its own, because a view that is
+/// already presenting a sheet can't present the ringing screen on top of it.
+private struct RingingCover: ViewModifier {
+    @Environment(AlarmStore.self) private var store
+    let isActive: Bool
+
+    func body(content: Content) -> some View {
+        content.fullScreenCover(item: Binding(get: { isActive ? store.ringingAlarm : nil },
+                                              set: { if $0 == nil { store.stopRinging() } })) { alarm in
+            RingingView(alarm: alarm,
+                        onSnooze: { store.snoozeRinging() },
+                        onStop: { store.stopRinging() })
+        }
+    }
+}
+
+extension View {
+    func ringingCover(isActive: Bool = true) -> some View {
+        modifier(RingingCover(isActive: isActive))
     }
 }
