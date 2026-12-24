@@ -18,7 +18,7 @@ struct IOSAlarmApp: App {
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
-    lazy var store = AlarmStore()
+    let store = AlarmStore.shared
     private let notificationDelegate = NotificationDelegate()
 
     func application(_ application: UIApplication,
@@ -27,8 +27,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         UNUserNotificationCenter.current().delegate = notificationDelegate
         NotificationScheduler.shared.registerCategories()
         Task {
-            await NotificationScheduler.shared.requestAuthorization()
+            await AlarmScheduler.shared.requestAuthorization()
             self.store.refresh()
+            // A system alarm started or stopped ringing: update the list.
+            await AlarmScheduler.shared.observeChanges { self.store.refresh() }
         }
         return true
     }
@@ -42,9 +44,11 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        let alarmID = notification.request.content.userInfo[NotificationScheduler.alarmIDKey] as? String
+        let userInfo = notification.request.content.userInfo
+        let alarmID = userInfo[NotificationScheduler.alarmIDKey] as? String
+        let isBackup = userInfo[NotificationScheduler.isBackupKey] as? Bool ?? false
         Task { @MainActor in
-            self.store?.alarmDidFire(alarmID: alarmID)
+            self.store?.alarmDidFire(alarmID: alarmID, isBackup: isBackup)
         }
         completionHandler([.list])
     }

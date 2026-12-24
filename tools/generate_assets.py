@@ -59,6 +59,7 @@ write("ripple.wav", render([(i * 0.12, tone(f, 0.5, 6, bell)) for i, f in
 sweep_t = np.arange(int(RATE * 0.6)) / RATE
 sweep = np.sin(2 * math.pi * (600 * sweep_t + 700 * sweep_t ** 2)) * np.minimum(1, sweep_t * 100) * np.exp(-2 * sweep_t)
 write("beacon.wav", render([(0, sweep), (0.7, sweep)], 1.8))
+write("silence.wav", np.zeros(RATE * 5))  # AlarmKit has no "no sound" option
 
 # --- App icon: orange gradient with a white alarm clock --------------------
 from PIL import Image, ImageDraw  # noqa: E402

@@ -56,6 +56,12 @@ struct AlarmEditView: View {
                     }
                     Toggle("Snooze", isOn: $draft.snoozeEnabled)
                         .tint(.green)
+                    Toggle("Backup Ring", isOn: $draft.backupRingEnabled)
+                        .tint(.green)
+                } footer: {
+                    if draft.backupRingEnabled {
+                        Text("Rings again 5 minutes later, however you stop the alarm, unless you open the app and tap I’m Awake.")
+                    }
                 }
 
                 Section {

@@ -5,6 +5,9 @@ import Observation
 @MainActor
 @Observable
 final class AlarmStore {
+    /// Shared with `SnoozeAlarmIntent`, which the system runs in the app's process.
+    static let shared = AlarmStore()
+
     private(set) var alarms: [Alarm] = []
     /// The alarm currently ringing while the app is open.
     private(set) var ringingAlarm: Alarm?
@@ -12,12 +15,12 @@ final class AlarmStore {
     private(set) var now = Date()
 
     private let calculator = AlarmScheduleCalculator()
-    private let scheduler: NotificationScheduler
+    private let scheduler: AlarmScheduler
     private let fileURL: URL
     @ObservationIgnored private var rescheduleTask: Task<Void, Never>?
 
-    init(scheduler: NotificationScheduler = .shared, fileURL: URL? = nil) {
-        self.scheduler = scheduler
+    init(scheduler: AlarmScheduler? = nil, fileURL: URL? = nil) {
+        self.scheduler = scheduler ?? .shared
         self.fileURL = fileURL ?? Self.defaultFileURL
         load()
     }
@@ -36,6 +39,7 @@ final class AlarmStore {
         var alarm = alarm
         alarm.isEnabled = true
         applySkip(count, to: &alarm)
+        endRinging(&alarm)
         alarms.append(alarm)
         commit()
     }
@@ -46,6 +50,8 @@ final class AlarmStore {
         var alarm = alarm
         alarm.isEnabled = true
         applySkip(count, to: &alarm)
+        scheduler.stopRinging(alarm.id)
+        endRinging(&alarm)
         alarms[index] = alarm
         commit()
     }
@@ -62,12 +68,11 @@ final class AlarmStore {
     }
 
     func setEnabled(_ enabled: Bool, for id: UUID) {
+        scheduler.stopRinging(id)
         mutate(id) { alarm in
             alarm.isEnabled = enabled
             applySkip(0, to: &alarm)
-        }
-        if !enabled {
-            Task { await scheduler.cancelSnoozes(for: id) }
+            endRinging(&alarm)
         }
     }
 
@@ -103,11 +108,36 @@ final class AlarmStore {
         }
     }
 
+    // MARK: - Backup ring
+
+    /// When a snoozed alarm rings again.
+    func snoozeDate(of alarm: Alarm) -> Date? {
+        alarm.snoozedUntil.flatMap { $0 > now ? $0 : nil }
+    }
+
+    /// When the backup rings for an alarm that has already gone off, if the user hasn't confirmed yet.
+    func pendingBackup(of alarm: Alarm) -> Date? {
+        calculator.pendingBackup(of: alarm, now: now)
+    }
+
+    /// The user is up: cancels the snooze and the coming backup ring.
+    func confirmAwake(_ id: UUID) {
+        scheduler.stopRinging(id)
+        mutate(id) { endRinging(&$0) }
+    }
+
+    private func endRinging(_ alarm: inout Alarm) {
+        alarm.snoozedUntil = nil
+        alarm.backupDate = nil
+        alarm.backupHandledThrough = Date()
+    }
+
     // MARK: - Housekeeping
 
     /// Ends finished skips, turns off one-time alarms that already rang and reschedules notifications.
     func refresh() {
         now = Date()
+        let snoozedIDs = scheduler.snoozedAlarmIDs
         var changed = false
         for index in alarms.indices {
             var alarm = alarms[index]
@@ -117,6 +147,10 @@ final class AlarmStore {
             if alarm.isEnabled && !alarm.isRepeating {
                 if let armed = alarm.armedFireDate {
                     if armed <= now {
+                        if alarm.backupRingEnabled, calculator.needsBackup(alarm, at: armed) {
+                            alarm.backupDate = armed.addingTimeInterval(Alarm.backupDelay)
+                            alarm.backupHandledThrough = armed
+                        }
                         alarm.isEnabled = false
                         alarm.armedFireDate = nil
                     }
@@ -127,6 +161,9 @@ final class AlarmStore {
             if !alarm.isEnabled {
                 alarm.resumeDate = nil
             }
+            if let date = alarm.snoozedUntil, date <= now { alarm.snoozedUntil = nil }
+            if alarm.snoozedUntil == nil, snoozedIDs.contains(alarm.id) { startSnooze(&alarm) }
+            if let date = alarm.backupDate, date <= now { alarm.backupDate = nil }
             if alarm != alarms[index] {
                 alarms[index] = alarm
                 changed = true
@@ -159,8 +196,9 @@ final class AlarmStore {
 
     // MARK: - Ringing
 
-    func alarmDidFire(alarmID: String?) {
-        guard let alarmID, let uuid = UUID(uuidString: alarmID), let alarm = self.alarm(withID: uuid) else { return }
+    func alarmDidFire(alarmID: String?, isBackup: Bool) {
+        guard let alarmID, let uuid = UUID(uuidString: alarmID), var alarm = self.alarm(withID: uuid) else { return }
+        if isBackup { alarm.snoozeEnabled = false }
         ringingAlarm = alarm
         AlarmPlayer.shared.play(alarm.sound, loop: true)
     }
@@ -173,19 +211,39 @@ final class AlarmStore {
 
     func snoozeRinging() {
         if let alarm = ringingAlarm {
-            Task { await scheduler.scheduleSnooze(for: alarm) }
+            snooze(alarm.id)
         }
         stopRinging()
+    }
+
+    private func snooze(_ id: UUID) {
+        scheduler.stopRinging(id)
+        mutate(id) { startSnooze(&$0) }
+    }
+
+    /// Rings again in nine minutes, and moves the backup ring to after that.
+    private func startSnooze(_ alarm: inout Alarm) {
+        let date = Date().addingTimeInterval(Alarm.snoozeInterval)
+        endRinging(&alarm)
+        alarm.snoozedUntil = date
+        alarm.backupDate = alarm.backupRingEnabled ? date.addingTimeInterval(Alarm.backupDelay) : nil
+    }
+
+    /// Picks up a snooze made on a system alarm and returns once the backup ring has been moved.
+    func refreshAndWait() async {
+        refresh()
+        await rescheduleTask?.value
     }
 
     /// Returns once the snooze is scheduled and the notifications are up to date, because iOS may
     /// suspend the app as soon as the caller reports the action as handled.
     func handleNotificationAction(_ action: String, alarmID: String?) async {
         if action == NotificationScheduler.snoozeAction,
-           let alarmID, let uuid = UUID(uuidString: alarmID), let alarm = self.alarm(withID: uuid) {
-            await scheduler.scheduleSnooze(for: alarm)
+           let alarmID, let uuid = UUID(uuidString: alarmID) {
+            snooze(uuid)
+        } else {
+            refresh()
         }
-        refresh()
         await rescheduleTask?.value
     }
 

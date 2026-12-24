@@ -23,6 +23,12 @@ struct AlarmListView: View {
         NavigationStack {
             List {
                 ForEach(store.sortedAlarms) { alarm in
+                    let backup = store.pendingBackup(of: alarm)
+                    if let next = store.snoozeDate(of: alarm) ?? backup {
+                        awakeRow(for: alarm, title: backup == nil ? "Snoozed" : "Are you awake?", next: next)
+                    }
+                }
+                ForEach(store.sortedAlarms) { alarm in
                     row(for: alarm)
                 }
                 .onDelete { store.delete(atSortedOffsets: $0) }
@@ -73,6 +79,23 @@ struct AlarmListView: View {
         }
         // While a sheet is open it shows the ringing screen itself; a covered view can't present.
         .ringingCover(isActive: editorTarget == nil && skipTarget == nil)
+    }
+
+    private func awakeRow(for alarm: Alarm, title: String, next: Date) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.headline)
+                Text("\(alarm.displayLabel) rings again at \(next.formatted(date: .omitted, time: .shortened))")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            Button("I’m Awake") { store.confirmAwake(alarm.id) }
+                .buttonStyle(.borderedProminent)
+                .foregroundStyle(.black)
+        }
+        .padding(.vertical, 8)
     }
 
     @ViewBuilder
