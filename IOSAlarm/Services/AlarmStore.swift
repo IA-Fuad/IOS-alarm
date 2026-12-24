@@ -178,12 +178,15 @@ final class AlarmStore {
         stopRinging()
     }
 
-    func handleNotificationAction(_ action: String, alarmID: String?) {
+    /// Returns once the snooze is scheduled and the notifications are up to date, because iOS may
+    /// suspend the app as soon as the caller reports the action as handled.
+    func handleNotificationAction(_ action: String, alarmID: String?) async {
         if action == NotificationScheduler.snoozeAction,
            let alarmID, let uuid = UUID(uuidString: alarmID), let alarm = self.alarm(withID: uuid) {
-            Task { await scheduler.scheduleSnooze(for: alarm) }
+            await scheduler.scheduleSnooze(for: alarm)
         }
         refresh()
+        await rescheduleTask?.value
     }
 
     // MARK: - Persistence

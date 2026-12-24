@@ -56,7 +56,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
         let alarmID = response.notification.request.content.userInfo[NotificationScheduler.alarmIDKey] as? String
         let action = response.actionIdentifier
         Task { @MainActor in
-            self.store?.handleNotificationAction(action, alarmID: alarmID)
+            await self.store?.handleNotificationAction(action, alarmID: alarmID)
             completionHandler()
         }
     }
